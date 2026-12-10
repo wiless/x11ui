@@ -138,6 +138,7 @@ type Window struct {
 	ximg             *xgraphics.Image
 	state            WidgetState
 	widget           *Widget
+	visible          bool
 }
 
 // Title returns the title of the window.
@@ -175,11 +176,18 @@ func (w *Window) OnClickAdv(fn OnClickFn) {
 }
 
 func (w *Window) Show() {
+	w.visible = true
 	w.Map()
+
+}
+
+func (w *Window) IsVisible() bool {
+	return w.visible
 }
 
 func (w *Window) Hide() {
 	w.Unmap()
+	w.visible = false
 }
 
 func (w *Window) ToggleVisibility() {
@@ -329,6 +337,30 @@ func (w *Window) SetBGcolor(c color.Color) {
 	w.finishPaint(w.ximg)
 }
 
+// ensureSurface guarantees w.ximg holds a valid X11 Pixmap matching r, reusing it when
+// dimensions are unchanged and freeing any prior Pixmap on resize.
+func (w *Window) ensureSurface(r image.Rectangle) bool {
+	width, height := r.Dx(), r.Dy()
+	if width <= 0 || height <= 0 {
+		return false
+	}
+	if w.ximg != nil && w.ximg.Pixmap != 0 && w.ximg.Rect.Dx() == width && w.ximg.Rect.Dy() == height {
+		return true
+	}
+	destroySurface(&w.ximg)
+	if w.Window == nil || w.X() == nil {
+		return false
+	}
+	xg := xgraphics.New(w.X(), image.Rect(0, 0, width, height))
+	if err := xg.XSurfaceSet(w.Id); err != nil {
+		log.Printf("x11ui: Window XSurfaceSet(%dx%d) failed: %v", width, height, err)
+		xg.Destroy()
+		return false
+	}
+	w.ximg = xg
+	return true
+}
+
 // X returns the underlying *xgbutil.XUtil connection.
 func (w *Window) X() *xgbutil.XUtil {
 	if w.Window == nil {
@@ -396,7 +428,9 @@ func (w *Window) drawView(s WidgetState) {
 	gc.Close()
 
 	w.rawimage = dest
-	w.ximg = xgraphics.NewConvert(w.X(), dest)
+	if w.ensureSurface(dest.Bounds()) {
+		copyRGBAToXGraphics(w.ximg, dest)
+	}
 	// w.drawLabel(w.ximg, w.label, nil, margin, margin)
 }
 
@@ -464,7 +498,10 @@ func (w *Window) drawBackground(s WidgetState) {
 	gc.Close()
 
 	w.rawimage = dest
-	w.ximg = xgraphics.NewConvert(w.X(), dest)
+	if !w.ensureSurface(dest.Bounds()) {
+		return
+	}
+	copyRGBAToXGraphics(w.ximg, dest)
 
 	var buttonTextColor color.Color
 	barColorColorful := toColorful(CurrentTheme.BarColor)
@@ -631,14 +668,23 @@ func (w *Window) rePaint(s WidgetState) {
 
 // update applies the drawing from the xgraphics.Image to the window's surface.
 func (w *Window) update(g *xgraphics.Image, margin ...int) {
-	// w.drawLabel(g, w.title)
-	g.XSurfaceSet(w.Id)
+	if g == nil {
+		return
+	}
+	if g.Pixmap == 0 {
+		if err := g.XSurfaceSet(w.Id); err != nil {
+			log.Printf("x11ui: Window update XSurfaceSet failed: %v", err)
+			return
+		}
+	}
 	g.XDraw()
-
 }
 
 // finalize paints the updated surface onto the window.
 func (w *Window) finalize(g *xgraphics.Image, margin ...int) {
+	if g == nil || g.Pixmap == 0 {
+		return
+	}
 	r := w.Rect
 	if len(margin) == 2 {
 		r.Grow(-2, -2)
@@ -809,26 +855,11 @@ func (w *Window) Plot() {
 	}
 
 	gimg := RandomGraph(w.ImageRect())
-	g := xgraphics.NewConvert(w.X(), gimg)
-
-	// r := w.Rect
-	// r.Grow(-100, -100).ShiftDown(10).ShiftRight(10)
-	// g := xgraphics.New(w.X(), r.ImageRect())
-	// g = g.Scale(r.Width, r.Height)
-
-	// for i := 0; i < 255; i++ {
-	// 	// c := systemFG.BlendRgb(systemBG, float64(i)/100)
-	// 	c := xgraphics.BGRA{uint8(i), 0, 0, 255}
-	// 	for j := 0; j < r.Height; j++ {
-	// 		g.Set(i, j, c)
-	// 	}
-
-	// }
-
-	// g = w.drawView(StateNormal)
-	// w.update(g, 10, 10)
-	// w.finalize(g, 2, 2)
-	w.finishPaint(g)
+	if !w.ensureSurface(gimg.Bounds()) {
+		return
+	}
+	copyRGBAToXGraphics(w.ximg, gimg)
+	w.finishPaint(w.ximg)
 
 }
 
@@ -990,14 +1021,15 @@ func xNewWidget(X *xgbutil.XUtil, p *Window, t string, dims ...int) *Window {
 	mousebind.ButtonPressFun(w.mouseHandler).Connect(X, win.Id, "2", false, true)
 
 	win.WMGracefulClose(
-		func(w *xwindow.Window) {
+		func(xw *xwindow.Window) {
 			// Detach all event handlers.
 			// This should always be done when a window can no longer
 			// receive events.
-			log.Printf("Window destroyed %d ", w.Id)
-			xevent.Detach(w.X, w.Id)
-			mousebind.Detach(w.X, w.Id)
-			w.Destroy()
+			log.Printf("Window destroyed %d ", xw.Id)
+			destroySurface(&w.ximg)
+			xevent.Detach(xw.X, xw.Id)
+			mousebind.Detach(xw.X, xw.Id)
+			xw.Destroy()
 			// Exit if there are no more windows left.
 
 		})
@@ -1014,11 +1046,9 @@ func xNewWidget(X *xgbutil.XUtil, p *Window, t string, dims ...int) *Window {
 // CreateRawImage creates a new RGBA image associated with the window for direct drawing.
 func (w *Window) CreateRawImage(x, y, ww, hh int) *image.RGBA {
 	w.rawimage = image.NewRGBA(image.Rect(x, y, ww, hh))
-
-	// w.rawimage.SetRGBA(x int, y int, c color.RGBA)
-	w.ximg = xgraphics.NewConvert(w.X(), w.rawimage)
-	err := w.ximg.XSurfaceSet(w.Id)
-	log.Print(err)
+	if w.ensureSurface(w.rawimage.Bounds()) {
+		copyRGBAToXGraphics(w.ximg, w.rawimage)
+	}
 	return w.rawimage
 }
 
@@ -1029,22 +1059,25 @@ func (w Window) RawImage() *image.RGBA {
 
 // UpdatePlot updates the window content from an image.
 func (w *Window) UpdatePlot(img image.Image) {
+	if img == nil {
+		return
+	}
 	if w.ximg == nil {
 		w.PaintOnce()
 	}
 	rr := w.ImageRect()
-	ximg := xgraphics.NewConvert(w.X(), xgraphics.Scale(img, rr.Dx(), rr.Dy()))
-
-	ximg.XSurfaceSet(w.Id)
-	ximg.XPaintRects(w.Id, rr)
-	ximg.XDraw()
-	w.ximg = ximg
+	if !w.ensureSurface(rr) {
+		return
+	}
+	scaled := xgraphics.Scale(img, rr.Dx(), rr.Dy())
+	copyImageToXGraphics(w.ximg, scaled)
+	w.ximg.XDraw()
+	w.ximg.XPaintRects(w.Id, rr)
 }
 
 // ReDrawImage redraws the window from its raw image buffer.
 func (w *Window) ReDrawImage() {
-	if w.rawimage == nil {
-
+	if w.rawimage == nil || w.ximg == nil || w.ximg.Pixmap == 0 {
 		return
 	}
 	// log.Printf("Bounds ", img.Bounds(), "window rects", w.Rect)
@@ -1093,7 +1126,7 @@ func (w *Window) ReDrawImage() {
 	// ximg = xgraphics.NewConvert(w.X(), xgraphics.Scale(img, rr.Dx(), rr.Dy()))
 
 	//w.ximg.XSurfaceSet(w.Id)
-	w.ximg.XPaintRects(w.Id, image.Rect(0, 0, rr.Width(), rr.Height()))
 	w.ximg.XDraw()
+	w.ximg.XPaintRects(w.Id, image.Rect(0, 0, rr.Width(), rr.Height()))
 
 }

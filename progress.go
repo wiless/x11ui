@@ -12,7 +12,6 @@ import (
 	"github.com/llgcode/draw2d/draw2dkit"
 
 	"github.com/BurntSushi/xgbutil"
-	"github.com/BurntSushi/xgbutil/xgraphics"
 	"github.com/llgcode/draw2d/draw2dimg"
 	"github.com/lucasb-eyer/go-colorful"
 )
@@ -218,12 +217,10 @@ func (p *ProgressBar) drawBackground(s WidgetState) {
 	gc.FillStringAt(str, tx, ty)
 	// gc.FillStroke()
 	gc.Close()
-	g := xgraphics.NewConvert(p.me.X(), dest)
-
-	// w.drawLabel(g, w.title)
-	g.XSurfaceSet(p.me.Id)
-	g.XDraw()
-	g.XPaintRects(p.me.Id, r.ImageRect())
-	// return g
-	// return g
+	if !p.me.ensureSurface(dest.Bounds()) {
+		return
+	}
+	copyRGBAToXGraphics(p.me.ximg, dest)
+	p.me.ximg.XDraw()
+	p.me.ximg.XPaintRects(p.me.Id, r.ImageRect())
 }

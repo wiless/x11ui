@@ -3,8 +3,6 @@ package x11ui
 import (
 	"image"
 	"image/color"
-
-	"github.com/BurntSushi/xgbutil/xgraphics"
 )
 
 type RegionPainterFn func() *image.RGBA
@@ -78,24 +76,22 @@ func (l *Layout) DrawOnWindow(w *Window) {
 	r := w.Rect
 
 	pixmap := l.regions[0].PaintRegion()
-	// r0:=
-	// log.Printf("======== Regions ", l.regions, w)
-	g := xgraphics.NewConvert(w.X(), pixmap)
-	g.XSurfaceSet(w.Id)
-	g.XDraw()
-	g.XPaintRects(w.Id, r.ImageRect())
+	if !w.ensureSurface(pixmap.Bounds()) {
+		return
+	}
+	copyImageToXGraphics(w.ximg, pixmap)
+	w.ximg.XDraw()
+	w.ximg.XPaintRects(w.Id, r.ImageRect())
 }
 
 func (l *Layout) DrawOnWidget(w *Widget) {
-	// r := w.Rect
-
 	pixmap := l.regions[0].PaintRegion()
-	// r0:=
-	// log.Printf("======== Regions ", l.regions, w)
-	g := xgraphics.NewConvert(w.xu, pixmap)
-	g.XSurfaceSet(w.ID())
-	g.XDraw()
-	g.XPaintRects(w.ID(), w.ImageRect())
+	if !w.ensureCanvas() {
+		return
+	}
+	copyImageToXGraphics(w.canvas, pixmap)
+	w.canvas.XDraw()
+	w.canvas.XPaintRects(w.ID(), w.ImageRect())
 }
 
 func (l *Layout) SetRegion(indx int, r RegionPainter) {

@@ -319,6 +319,8 @@ func (t *TextBox) drawTextBox(s WidgetState) {
 	gc.FillStroke()
 	gc.Close()
 
-	t.canvas.XSurfaceSet(t.xwin.Id)
+	if t.ensureCanvas() {
+		copyRGBAToXGraphics(t.canvas, t.rawimg)
+	}
 
 }

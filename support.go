@@ -4,7 +4,6 @@ import (
 	"image"
 	"image/color"
 
-	"github.com/BurntSushi/xgbutil/xgraphics"
 	"github.com/BurntSushi/xgbutil/xrect"
 	"github.com/llgcode/draw2d/draw2dimg"
 	"github.com/llgcode/draw2d/draw2dkit"
@@ -162,12 +161,10 @@ func DrawDummy(w *Window, s WidgetState) {
 	gc.FillStroke()
 
 	gc.Close()
-	g := xgraphics.NewConvert(w.X(), dest)
-
-	// w.drawLabel(g, w.title)
-	g.XSurfaceSet(w.Id)
-	g.XDraw()
-	g.XPaintRects(w.Id, r.ImageRect())
-	// return g
-	// return g
+	if !w.ensureSurface(dest.Bounds()) {
+		return
+	}
+	copyRGBAToXGraphics(w.ximg, dest)
+	w.ximg.XDraw()
+	w.ximg.XPaintRects(w.Id, r.ImageRect())
 }

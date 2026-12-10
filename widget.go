@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"log"
 	"strings"
 
@@ -264,24 +265,104 @@ func (w *Widget) LoadTheme(str string) {
 
 }
 
-func (w *Widget) setupCanvas() {
-	r := newRect(0, 0, w.Width(), w.Height())
+// destroySurface frees the X11 server-side Pixmap held by *xg (if any) and clears *xg.
+func destroySurface(xg **xgraphics.Image) {
+	if xg == nil || *xg == nil {
+		return
+	}
+	if (*xg).Pixmap != 0 && (*xg).X != nil {
+		(*xg).Destroy()
+	}
+	*xg = nil
+}
+
+// copyRGBAToXGraphics copies an *image.RGBA into an *xgraphics.Image (BGRA) in place
+// with zero allocations, avoiding per-frame xgraphics.NewConvert + XSurfaceSet leaks.
+func copyRGBAToXGraphics(dst *xgraphics.Image, src *image.RGBA) {
+	if dst == nil || src == nil {
+		return
+	}
+	w := dst.Rect.Dx()
+	if sw := src.Rect.Dx(); sw < w {
+		w = sw
+	}
+	h := dst.Rect.Dy()
+	if sh := src.Rect.Dy(); sh < h {
+		h = sh
+	}
+	if w <= 0 || h <= 0 {
+		return
+	}
+	rowBytes := w * 4
+	for y := 0; y < h; y++ {
+		dRow := dst.Pix[y*dst.Stride : y*dst.Stride+rowBytes]
+		sRow := src.Pix[y*src.Stride : y*src.Stride+rowBytes]
+		for x := 0; x < rowBytes; x += 4 {
+			dRow[x+0] = sRow[x+2] // B
+			dRow[x+1] = sRow[x+1] // G
+			dRow[x+2] = sRow[x+0] // R
+			dRow[x+3] = sRow[x+3] // A
+		}
+	}
+}
+
+// copyImageToXGraphics copies any image.Image into dst in place without allocating a new Pixmap.
+func copyImageToXGraphics(dst *xgraphics.Image, src image.Image) {
+	if dst == nil || src == nil {
+		return
+	}
+	sb := src.Bounds()
+	if rgba, ok := src.(*image.RGBA); ok && sb.Min.X == 0 && sb.Min.Y == 0 {
+		copyRGBAToXGraphics(dst, rgba)
+		return
+	}
+	draw.Draw(dst, dst.Rect, src, sb.Min, draw.Src)
+}
+
+func (w *Widget) ensureCanvas() bool {
+	width, height := w.Width(), w.Height()
+	if width <= 0 {
+		width = 1
+	}
+	if height <= 0 {
+		height = 1
+	}
+	if w.canvas != nil && w.canvas.Pixmap != 0 && w.canvas.Rect.Dx() == width && w.canvas.Rect.Dy() == height {
+		if w.rawimg == nil || w.rawimg.Rect.Dx() != width || w.rawimg.Rect.Dy() != height {
+			w.rawimg = image.NewRGBA(image.Rect(0, 0, width, height))
+			w.gc = draw2dimg.NewGraphicContext(w.rawimg)
+		}
+		return true
+	}
+
+	destroySurface(&w.canvas)
+	destroySurface(&w.bgimage)
+
+	r := newRect(0, 0, width, height)
 	w.rawimg = image.NewRGBA(r.ImageRect())
 	w.gc = draw2dimg.NewGraphicContext(w.rawimg)
 
-	// w.gc.SetLineWidth(2)
-	// w.gc.SetStrokeColor(w.lineColor)
-	// draw2dkit.Rectangle(w.gc, 0, 0, float64(w.Width()), float64(w.Width()))
-	// w.gc.Stroke()
-
-	w.canvas = xgraphics.NewConvert(w.xu, w.rawimg) // (w.xu, r.ImageRect())
-	each := func(x, y int) xgraphics.BGRA {
-		return xgraphics.BGRA{0, 0, 0, 0} // Transparent black
+	if w.xu == nil || w.xwin == nil {
+		return false
 	}
-	w.canvas.For(each)
-	w.bgimage = xgraphics.NewConvert(w.xu, w.rawimg)
 
-	w.canvas.XSurfaceSet(w.xwin.Id)
+	xg := xgraphics.New(w.xu, r.ImageRect())
+	for i := range xg.Pix {
+		xg.Pix[i] = 0
+	}
+	if err := xg.XSurfaceSet(w.xwin.Id); err != nil {
+		log.Printf("x11ui: Widget XSurfaceSet(%dx%d) failed: %v", width, height, err)
+		xg.Destroy()
+		return false
+	}
+	w.canvas = xg
+	return true
+}
+
+func (w *Widget) setupCanvas() {
+	if !w.ensureCanvas() {
+		return
+	}
 	w.canvas.XDraw()
 	w.canvas.XPaint(w.xwin.Id)
 }
@@ -293,6 +374,8 @@ func (w *Widget) handleClose() {
 			// This should always be done when a window can no longer
 			// receive events.
 			log.Printf(w.title, "  destroyed %d ", xw.Id)
+			destroySurface(&w.canvas)
+			destroySurface(&w.bgimage)
 			xevent.Detach(xw.X, xw.Id)
 			mousebind.Detach(xw.X, xw.Id)
 			xw.Destroy()
@@ -301,7 +384,11 @@ func (w *Widget) handleClose() {
 }
 
 func (w *Widget) Close() {
-	w.xwin.Destroy()
+	destroySurface(&w.canvas)
+	destroySurface(&w.bgimage)
+	if w.xwin != nil {
+		w.xwin.Destroy()
+	}
 }
 
 func (w *Widget) GetRect() Rect {
@@ -387,12 +474,9 @@ func (w *Widget) UpdateCanvas() {
 	w.updateCanvas()
 }
 func (w *Widget) updateCanvas() {
-	// w.canvas.For(func(x, y int) xgraphics.BGRA {
-	// 	c := w.rawimg.At(x, y).(color.RGBA)
-	// 	return xgraphics.BGRA{c.B, c.G, c.R, c.A}
-	// })
-	// w.canvas = xgraphics.NewConvert(w.xu, w.rawimg)
-	// w.canvas.XSurfaceSet(w.xwin.Id)
+	if w.canvas == nil || w.canvas.Pixmap == 0 {
+		return
+	}
 	w.canvas.XDraw()
 	w.canvas.XPaint(w.xwin.Id)
 }
@@ -419,6 +503,9 @@ func (w *Widget) onHoverEvent(X *xgbutil.XUtil, e xevent.EnterNotifyEvent) {
 }
 
 func (w *Widget) drawBackground() {
+	if w.canvas == nil {
+		return
+	}
 	each := func(x, y int) xgraphics.BGRA {
 		return toBGRA(w.bgColor)
 	}
@@ -445,6 +532,9 @@ func GetIRect(w, h int) image.Rectangle {
 var origin = image.Point{0, 0}
 
 func (w *Widget) drawBorder(state WidgetState) {
+	if w.canvas == nil || w.canvas.Pixmap == 0 {
+		return
+	}
 	var clr xgraphics.BGRA
 	clr = toBGRA(w.lineColor)
 	xg := w.canvas

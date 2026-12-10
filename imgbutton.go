@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/jpeg"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/BurntSushi/xgbutil/xevent"
 	"github.com/BurntSushi/xgbutil/xgraphics"
 	"github.com/llgcode/draw2d/draw2dimg"
+	"github.com/llgcode/draw2d/draw2dkit"
 
 	"log"
 )
@@ -74,11 +76,12 @@ func (t *ImgButton) DrawImage(img image.Image) {
 }
 
 func (t *ImgButton) DrawImageEx(img image.Image, eraseBg bool) {
-
-	if eraseBg {
-		t.drawBackground()
+	if img == nil {
+		return
 	}
-	rgb := t.canvas
+	if !t.ensureCanvas() || t.rawimg == nil {
+		return
+	}
 
 	// Calculate image position based on alignment
 	imgWidth := img.Bounds().Dx()
@@ -121,40 +124,40 @@ func (t *ImgButton) DrawImageEx(img image.Image, eraseBg bool) {
 		offsetY = 0
 	}
 
-	draw.Draw(rgb, rgb.Bounds().Bounds(), img, image.Point{-offsetX, -offsetY}, draw.Src)
+	if eraseBg {
+		draw.Draw(t.rawimg, t.rawimg.Bounds(), image.NewUniform(toRGBA(t.bgColor)), image.Point{}, draw.Src)
+	}
+	dstRect := image.Rect(offsetX, offsetY, offsetX+imgWidth, offsetY+imgHeight)
+	draw.Draw(t.rawimg, dstRect, img, img.Bounds().Min, draw.Src)
 
+	ctx := draw2dimg.NewGraphicContext(t.rawimg)
+	ctx.SetStrokeColor(color.White)
+	ctx.SetLineWidth(5)
+	draw2dkit.RoundedRectangle(ctx, 0, 0, float64(btnWidth), float64(btnHeight), 10, 10)
+	ctx.Stroke()
+
+	copyRGBAToXGraphics(t.canvas, t.rawimg)
 	t.canvas.XDraw()
 	t.canvas.XPaint(t.xwin.Id)
 }
 
 func (t *ImgButton) DrawJpg(jpgdata []byte) {
 	r := bytes.NewReader(jpgdata)
-	img, _ := jpeg.Decode(r)
+	img, err := jpeg.Decode(r)
+	if err != nil || img == nil {
+		return
+	}
+	if !t.ensureCanvas() {
+		return
+	}
 
 	irect := image.Rectangle{image.Point{0, 0}, image.Point{t.Width(), t.Height()}}
-
-	// inset := irect.Inset(2)
-	// log.Println(irect, inset)
-
 	mx := min(irect.Dx(), irect.Dy())
 	simg := xgraphics.Scale(img, mx, mx)
 
-	// log.Print(inset, irect)
-
-	// si := t.canvas.SubImage(inset).(*xgraphics.Image)
-	// xg := xgraphics.NewConvert(t.xu, )
-	// xg.XDraw()
-	// xg.XPaintRects(t.xwin.Id, inset)
-
 	si := t.canvas.SubImage(irect).(*xgraphics.Image)
 	xgraphics.Blend(si, simg, image.Point{0, 0})
-
-	// si.CreatePixmap()
-	// si.XDraw()
-	// si.XPaint(t.xwin.Id)
-	t.canvas.XSurfaceSet(t.xwin.Id)
 	t.updateCanvas()
-
 }
 func min(x, y int) int {
 	if x < y {
@@ -196,6 +199,9 @@ func (t *ImgButton) addPicture() {
 		}
 	}
 
+	if img == nil || !t.ensureCanvas() {
+		return
+	}
 	irect := image.Rectangle{image.Point{0, 0}, image.Point{t.Width(), t.Height()}}
 
 	inset := irect.Inset(2)
@@ -203,17 +209,8 @@ func (t *ImgButton) addPicture() {
 	mx := min(inset.Dx(), inset.Dy())
 	simg := xgraphics.Scale(img, mx, mx)
 
-	// si := t.canvas.SubImage(inset).(*xgraphics.Image)
-	// xg := xgraphics.NewConvert(t.xu, )
-	// xg.XDraw()
-	// xg.XPaintRects(t.xwin.Id, inset)
-
 	si := t.canvas.SubImage(inset).(*xgraphics.Image)
 	xgraphics.Blend(si, simg, image.Point{0, 0})
-	// si.CreatePixmap()
-	// si.XDraw()
-	// si.XPaint(t.xwin.Id)
-	t.canvas.XSurfaceSet(t.xwin.Id)
 	t.updateCanvas()
 }
 

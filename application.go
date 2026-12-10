@@ -373,6 +373,7 @@ func (s *Application) defaultWindow() {
 	// Make this window close gracefully.
 	s.appWin.WMGracefulClose(
 		func(w *xwindow.Window) {
+			destroySurface(&s.appWin.ximg)
 			xevent.Detach(w.X, w.Id)
 			keybind.Detach(w.X, w.Id)
 			mousebind.Detach(w.X, w.Id)
@@ -578,13 +579,14 @@ func (s *Application) newWindow(p xproto.Window, r Rect) *Window {
 	}
 
 	win.WMGracefulClose(
-		func(w *xwindow.Window) {
+		func(xw *xwindow.Window) {
 			// Detach all event handlers.
 			// This should always be done when a window can no longer
 			// receive events.
-			xevent.Detach(w.X, w.Id)
-			mousebind.Detach(w.X, w.Id)
-			w.Destroy()
+			destroySurface(&w.ximg)
+			xevent.Detach(xw.X, xw.Id)
+			mousebind.Detach(xw.X, xw.Id)
+			xw.Destroy()
 
 			// Exit if there are no more windows left.
 			s.NWindows--
@@ -613,7 +615,7 @@ func (a *Application) NewContainer(layout LayoutDirection, dims ...int) *Contain
 		pvsChildRect:    tempWindow.Rect, // Use the Rect from the temporary window
 		defaultFontSize: 12.0,            // Initialize default font size
 	}
-
+	container.visible = true
 	container.SetBGcolor(color.RGBA{0, 0, 0, 0}) // Fully transparent black
 
 	container.OnResizeComplete(func(w, h int) {
