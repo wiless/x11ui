@@ -1,14 +1,28 @@
 # x11ui
-Simple UI framework using github.com/BurntSushi/xgbutil package using Go. 
+Simple, pure-Go X11 UI framework built on `github.com/BurntSushi/xgbutil` (no CGo, no OpenGL/GTK/Qt runtime dependencies).
 
-Look for documentation here https://godoc.org/github.com/wiless/x11ui 
-
+Documentation: https://pkg.go.dev/github.com/wiless/x11ui
 
 ![ScreenShot](images/x11ui.gif?raw=true "Title")
 
+## When is `x11ui` Useful?
 
+`x11ui` is intentionally lightweight and directly wraps native X11 child windows. It is a great fit when you want:
 
-# Sample Usage
+- **Zero-CGo cross-compilation:** Build static Linux binaries for `amd64`, `arm64` (Raspberry Pi), or other targets from any machine with plain `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build` — no C toolchains, OpenGL/X11 dev headers, or Docker cross-build containers required.
+- **Native X11 window IDs (`xproto.Window`) per widget/canvas:** Because each widget owns a real X11 child window, you can embed external hardware-accelerated renderers (such as `mpv --wid=<WindowID>`) directly inside a positioned/resizable region of your UI with near-zero Go CPU and memory overhead.
+- **Tiny footprint for kiosks, dashboards, and SBCs:** Low idle CPU (pure event-driven X11), small memory usage (suited for 2 GB Raspberry Pi / Intel NUC displays), single static binary with embedded default fonts, and zero persistent OpenGL context overhead.
+- **Simple, self-contained utilities:** Wall displays, smart-home dashboards, photo frames, touch panels, and internal tools that only need basic controls (buttons, toggle buttons, labels, checkboxes, sliders, progress bars, image canvases, and keybindings).
+
+### When to Choose Another Toolkit (e.g., Fyne, Gio, GTK, Qt)
+
+`x11ui` is **not** trying to replace full-featured desktop frameworks. Prefer something like Fyne, Gio, GTK, or Qt when you need:
+
+- Cross-platform GUI support (Windows, macOS, Android, iOS) or **Wayland-only** environments without XWayland.
+- Rich, complex UI components (virtualized tables, rich text editors, complex dialogs, HiDPI animations, accessibility / screen-reader integration, IME input).
+- Layered transparency/compositing of custom UI overlays *on top* of embedded GPU video surfaces.
+
+## Sample Usage
 
 <a href="http://www.youtube.com/watch?feature=player_embedded&v=y7JasppN1FI" target="_blank"><img src="http://img.youtube.com/vi/y7JasppN1FI/0.jpg" alt="IMAGE ALT TEXT HERE" width="240" height="180" border="10" /></a>
 
